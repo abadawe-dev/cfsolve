@@ -256,4 +256,23 @@ mod tests {
         let steps = fine / 0.02;
         assert!((steps - steps.round()).abs() < 1e-6, "{fine}");
     }
+
+    /// Back-to-back readings of each clock differ by at least its step, as the clock probe
+    /// measures: 0.1 ms in a site's widget, 0.005 ms on Cloudflare's challenge page (Chrome 156
+    /// reports `0.004999995231628418` there, the step less the subtraction's rounding).
+    #[test]
+    fn back_to_back_readings_step_by_the_chromium_interval() {
+        for (resolution, step) in [
+            (Resolution::Chromium, 0.1),
+            (Resolution::ChromiumIsolated, 0.005),
+        ] {
+            let readings = PerformanceClock::started_now(resolution).back_to_back(200_000);
+            let smallest = readings
+                .iter()
+                .map(|[before, after]| after - before)
+                .filter(|difference| *difference > 0.0)
+                .fold(f64::INFINITY, f64::min);
+            assert!((smallest - step).abs() < 1e-6, "{resolution:?}: {smallest}");
+        }
+    }
 }
