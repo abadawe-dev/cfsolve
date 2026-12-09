@@ -1,11 +1,18 @@
 //! Rebuild the reference from a capture of a new build, keeping the reference probe numbers.
 //! Usage: rebase_reference <capture.json> <old reference.json> <reference.rs> <new reference.json>
+//! [answers.json...]
 //!
 //! Each reference probe becomes the capture's probe paired with it, or the capture's probe of
 //! the same family when that family is recognized without pairing; a family the build no longer
 //! has keeps its old strings. Prints each hex name `reference.rs` declares with the capture's name
 //! for it, through the vocabulary of every probe that mentions it, and `?` where a probe does not
 //! translate it, so the declarations can be moved to the new reference.
+//!
+//! Each `answers.json` given is rewritten in place under the new reference: its stored records
+//! take the capture's names, as a solve's replay translates them, and its digest becomes the new
+//! reference's, so a profile's answers follow the build without being recorded again. Run it
+//! while the crate still embeds the old reference. Prints each stored field whose name no probe
+//! translates, which the new reference would leave unrecognized.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -15,12 +22,16 @@ use anyhow::{Context, Result};
 use cfsolve::capture::CapturedSession;
 use cfsolve::stage2::analysis;
 use cfsolve::stage2::registry::Kind;
+use cfsolve::stage2::replay::Answers;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 fn main() -> Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let [capture, old, declarations, new] = arguments.as_slice() else {
-        anyhow::bail!("supply capture.json, the old reference.json, reference.rs and an output");
+    let [capture, old, declarations, new, answers @ ..] = arguments.as_slice() else {
+        anyhow::bail!(
+            "supply capture.json, the old reference.json, reference.rs, an output and any answers.json"
+        );
     };
     let capture = CapturedSession::read(Path::new(capture))?;
     let analysis = analysis::analyze(&capture.source()?, &capture.program()?)?;
@@ -63,8 +74,28 @@ fn main() -> Result<()> {
         .nth(1)
         .and_then(|rest| rest.get(..12))
         .unwrap_or("unknown");
-    let rebuilt = json!({"build": build, "probes": probes});
-    fs::write(new, serde_json::to_string(&rebuilt)?)?;
+    let rebuilt = serde_json::to_string(&json!({"build": build, "probes": probes}))?;
+    fs::write(new, &rebuilt)?;
+    // As the crate digests its embedded reference.
+    let digest = format!("{:x}", Sha256::digest(&rebuilt))[..16].to_owned();
+    for path in answers {
+        let mut stored: Answers = serde_json::from_str(&fs::read_to_string(path)?)?;
+        for (number, probe) in &mut stored.probes {
+            let Some(&position) = positions.get(number) else {
+                continue;
+            };
+            vocabulary.rewrite_to_session(position, &mut probe.fields);
+            let features = &plan.probes()[position].features;
+            let untranslated = probe.fields.keys().filter(|name| {
+                name.len() == 25 && name.starts_with('_') && !features.contains(name)
+            });
+            for name in untranslated {
+                println!("{path}: probe {number} keeps {name}, which no probe translates");
+            }
+        }
+        stored.reference.clone_from(&digest);
+        fs::write(path, serde_json::to_string_pretty(&stored)? + "\n")?;
+    }
 
     // Translate each declared name through the probes that mention it.
     let declarations = fs::read_to_string(declarations)?;
