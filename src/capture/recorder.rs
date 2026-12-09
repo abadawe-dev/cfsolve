@@ -242,7 +242,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::challenge::codec::{self, Codec, KEY_LENGTH, SEED_LENGTH};
+    use crate::challenge::codec::{Codec, KEY_LENGTH, SEED_LENGTH};
     use crate::js::JsObject;
 
     const ALPHABET: &str = "BCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/A";
@@ -284,11 +284,11 @@ mod tests {
             "https://example.com/cdn-cgi/challenge-platform/h/g/fo/sess/RAY123/tok456"
         ));
         let mut seed = [42; SEED_LENGTH];
-        seed[0] = codec::SEED_MARKER;
+        seed[0] = 2;
         let payload: JsObject =
             serde_json::from_value(json!({"1": {"a": [1, 2]}, "counter": 39})).unwrap();
         let encode = |modulus| {
-            Codec::try_new(ALPHABET, modulus, SECRET)
+            Codec::try_new(ALPHABET, modulus, SECRET, 2)
                 .unwrap()
                 .encode(&payload, seed)
         };
